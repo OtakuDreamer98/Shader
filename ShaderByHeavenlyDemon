@@ -1,0 +1,252 @@
+--[[ 
+  Balanced Evening Lighting (im patrick — optimized)
+  Place as a Script in ServerScriptService (or LocalScript for per-player).
+  - Reuses existing effects if present
+  - Safe/optional clearing of prior script-created effects
+  - Presets + smooth tween transitions
+  - Low-cost "shader" breathing (subtle bloom / tint oscillation)
+--]]
+
+local Lighting     = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
+local RunService   = game:GetService("RunService")
+
+-- CONFIG --------------------------------------------------------------------
+local CONFIG = {
+    DefaultTweenTime = 2,          -- default transition time (seconds)
+    AnimationEnabled = true,       -- breathing / subtle animation
+    AnimationPeriod  = 12,         -- seconds per full cycle (back & forth)
+    SafeClear        = false,      -- set true to remove other post effects / sky / atmosphere (use with caution)
+    Prefix           = "BP_",      -- name prefix used by this script for created objects
+}
+
+-- Utility -------------------------------------------------------------------
+local function findFirstChildOfClassNamed(parent, className, name)
+    for _,v in ipairs(parent:GetChildren()) do
+        if v:IsA(className) and v.Name == name then
+            return v
+        end
+    end
+    return nil
+end
+
+local function createOrReuse(className, name)
+    local inst = findFirstChildOfClassNamed(Lighting, className, name)
+    if inst then return inst end
+    inst = Instance.new(className)
+    inst.Name = name
+    inst.Parent = Lighting
+    return inst
+end
+
+local function TweenProp(instance, props, duration)
+    duration = duration or CONFIG.DefaultTweenTime
+    local info = TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+    local tween = TweenService:Create(instance, info, props)
+    tween:Play()
+    return tween
+end
+
+local function deepCloneTable(t)
+    local out = {}
+    for k,v in pairs(t) do
+        if type(v) == "table" then out[k] = deepCloneTable(v) else out[k] = v end
+    end
+    return out
+end
+
+-- Optional safe-clear (only removes objects created by previous runs of this script
+if CONFIG.SafeClear then
+    for _, child in ipairs(Lighting:GetChildren()) do
+        if child:IsA("PostEffect") or child:IsA("Sky") or child:IsA("Atmosphere") then
+            if child.Name:match("^" .. CONFIG.Prefix) then
+                child:Destroy()
+            end
+        end
+    end
+end
+
+-- Create / reuse effects ---------------------------------------------------
+local Bloom    = createOrReuse("BloomEffect",     CONFIG.Prefix .. "Bloom")
+local Blur     = createOrReuse("BlurEffect",      CONFIG.Prefix .. "Blur")
+local ColorCor = createOrReuse("ColorCorrectionEffect", CONFIG.Prefix .. "ColorCorrection")
+local SunRays  = createOrReuse("SunRaysEffect",   CONFIG.Prefix .. "SunRays")
+local Sky      = createOrReuse("Sky",             CONFIG.Prefix .. "Sky")
+local Atm      = createOrReuse("Atmosphere",      CONFIG.Prefix .. "Atmosphere")
+
+-- Default base properties (safe starting baseline)
+Lighting.Ambient = Lighting.Ambient or Color3.fromRGB(70, 60, 55)
+Lighting.Brightness = Lighting.Brightness or 2.6
+Lighting.EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale or 0.3
+Lighting.EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale or 0.25
+Lighting.OutdoorAmbient = Lighting.OutdoorAmbient or Color3.fromRGB(60, 50, 50)
+Lighting.ClockTime = Lighting.ClockTime or 17.3
+Lighting.ExposureCompensation = Lighting.ExposureCompensation or 0.6
+
+Bloom.Size = Bloom.Size or 12
+Bloom.Threshold = Bloom.Threshold or 0.85
+Bloom.Intensity = Bloom.Intensity or 0
+
+Blur.Size = Blur.Size or 0
+
+ColorCor.Brightness = ColorCor.Brightness or 0
+ColorCor.Contrast = ColorCor.Contrast or 0
+ColorCor.Saturation = ColorCor.Saturation or 0
+ColorCor.TintColor = ColorCor.TintColor or Color3.fromRGB(255,255,255)
+
+SunRays.Intensity = SunRays.Intensity or 0
+SunRays.Spread = SunRays.Spread or 0.7
+
+Atm.Density = Atm.Density or 0.3
+Atm.Offset  = Atm.Offset  or 0.55
+Atm.Color   = Atm.Color   or Color3.fromRGB(220,195,170)
+Atm.Decay   = Atm.Decay   or Color3.fromRGB(70,60,50)
+Atm.Glare   = Atm.Glare   or 0.35
+Atm.Haze    = Atm.Haze    or 1.3
+
+Sky.SunAngularSize = Sky.SunAngularSize or 12
+
+-- Presets ------------------------------------------------------------------
+local PRESETS = {
+    BalancedEvening = {
+        Lighting = {
+            Ambient = Color3.fromRGB(70, 60, 55),
+            Brightness = 2.6,
+            EnvironmentDiffuseScale = 0.3,
+            EnvironmentSpecularScale = 0.25,
+            OutdoorAmbient = Color3.fromRGB(60, 50, 50),
+            ClockTime = 17.3,
+            ExposureCompensation = 0.6
+        },
+        Bloom = { Intensity = 0.4, Size = 12, Threshold = 0.85 },
+        Blur = { Size = 3 },
+        ColorCorrection = { Brightness = 0.12, Contrast = 0.45, Saturation = -0.15, TintColor = Color3.fromRGB(250,225,200) },
+        SunRays = { Intensity = 0.1, Spread = 0.7 },
+        Atmosphere = { Density = 0.3, Offset = 0.55, Color = Color3.fromRGB(220,195,170), Decay = Color3.fromRGB(70,60,50), Glare = 0.35, Haze = 1.3 },
+        Skybox = { -- keep the original warm sunset skybox you used
+            Back = "rbxassetid://151165214",
+            Down = "rbxassetid://151165197",
+            Front = "rbxassetid://151165224",
+            Left = "rbxassetid://151165191",
+            Right = "rbxassetid://151165206",
+            Up = "rbxassetid://151165227",
+            SunAngularSize = 12
+        }
+    },
+
+    -- Alternate warm golden-hour option
+    GoldenHour = {
+        Lighting = {
+            Ambient = Color3.fromRGB(80,70,60),
+            Brightness = 3.0,
+            EnvironmentDiffuseScale = 0.35,
+            EnvironmentSpecularScale = 0.28,
+            OutdoorAmbient = Color3.fromRGB(75,60,50),
+            ClockTime = 18.0,
+            ExposureCompensation = 0.8
+        },
+        Bloom = { Intensity = 0.55, Size = 14, Threshold = 0.82 },
+        Blur = { Size = 2 },
+        ColorCorrection = { Brightness = 0.18, Contrast = 0.5, Saturation = -0.05, TintColor = Color3.fromRGB(255,230,190) },
+        SunRays = { Intensity = 0.15, Spread = 0.8 },
+        Atmosphere = { Density = 0.32, Offset = 0.6, Color = Color3.fromRGB(230,200,170), Decay = Color3.fromRGB(80,65,50), Glare = 0.4, Haze = 1.4 },
+        Skybox = {
+            Back = "rbxassetid://151165214",
+            Down = "rbxassetid://151165197",
+            Front = "rbxassetid://151165224",
+            Left = "rbxassetid://151165191",
+            Right = "rbxassetid://151165206",
+            Up = "rbxassetid://151165227",
+            SunAngularSize = 14
+        }
+    }
+}
+
+-- Apply preset --------------------------------------------------------------
+local function applyPreset(preset, duration)
+    duration = duration or CONFIG.DefaultTweenTime
+    if not preset or type(preset) ~= "table" then return end
+
+    -- Lighting numeric / Color3 props can be tweened directly on Lighting
+    if preset.Lighting then
+        TweenProp(Lighting, preset.Lighting, duration)
+    end
+
+    -- Sky (textures are not tweenable — set immediately)
+    if preset.Skybox then
+        Sky.SkyboxBk = preset.Skybox.Back or Sky.SkyboxBk
+        Sky.SkyboxDn = preset.Skybox.Down or Sky.SkyboxDn
+        Sky.SkyboxFt = preset.Skybox.Front or Sky.SkyboxFt
+        Sky.SkyboxLf = preset.Skybox.Left or Sky.SkyboxLf
+        Sky.SkyboxRt = preset.Skybox.Right or Sky.SkyboxRt
+        Sky.SkyboxUp = preset.Skybox.Up or Sky.SkyboxUp
+        Sky.SunAngularSize = preset.Skybox.SunAngularSize or Sky.SunAngularSize
+    end
+
+    -- Atmosphere (tween numeric; Color3 via tween also works)
+    if preset.Atmosphere then
+        TweenProp(Atm, preset.Atmosphere, duration)
+    end
+
+    -- Post effects
+    if preset.Bloom then TweenProp(Bloom, preset.Bloom, duration) end
+    if preset.Blur then TweenProp(Blur, preset.Blur, duration) end
+    if preset.ColorCorrection then TweenProp(ColorCor, preset.ColorCorrection, duration) end
+    if preset.SunRays then TweenProp(SunRays, preset.SunRays, duration) end
+end
+
+-- Start with the default balanced evening
+applyPreset(PRESETS.BalancedEvening, CONFIG.DefaultTweenTime)
+
+-- "Shader" breathing animation (subtle, low-cost)
+local animationCoroutine
+local function startBreathing()
+    if not CONFIG.AnimationEnabled then return end
+    if animationCoroutine and coroutine.status(animationCoroutine) ~= "dead" then return end
+
+    local baseBloom = Bloom.Intensity or 0.4
+    local bloomAmp = math.clamp(0.06, 0, 0.2) -- subtle amplitude
+    local baseTint = ColorCor.TintColor or Color3.fromRGB(250,225,200)
+    local tintAmp = 0.02 -- small tint shift amount
+
+    animationCoroutine = coroutine.create(function()
+        while RunService:IsRunning() do
+            -- tween bloom up
+            local upTween = TweenProp(Bloom, { Intensity = baseBloom + bloomAmp }, CONFIG.AnimationPeriod/2)
+            local upTint = TweenProp(ColorCor, { TintColor = Color3.new(
+                math.clamp(baseTint.R + tintAmp, 0, 1),
+                math.clamp(baseTint.G + tintAmp * 0.9, 0, 1),
+                math.clamp(baseTint.B - tintAmp * 0.6, 0, 1)
+            ) }, CONFIG.AnimationPeriod/2)
+
+            -- wait until done
+            upTween.Completed:Wait()
+
+            -- tween bloom down
+            local downTween = TweenProp(Bloom, { Intensity = math.max(0, baseBloom - bloomAmp) }, CONFIG.AnimationPeriod/2)
+            local downTint = TweenProp(ColorCor, { TintColor = baseTint }, CONFIG.AnimationPeriod/2)
+            downTween.Completed:Wait()
+        end
+    end)
+    coroutine.resume(animationCoroutine)
+end
+
+startBreathing()
+
+-- Public helper: switch presets by name (call from other scripts)
+local function ApplyPresetByName(name, time)
+    local p = PRESETS[name]
+    if p then
+        applyPreset(deepCloneTable(p), time or CONFIG.DefaultTweenTime)
+    else
+        warn("Lighting preset not found:", tostring(name))
+    end
+end
+
+-- Example usage exposed on the Lighting object for quick testing in studio
+-- (Other scripts can call: game:GetService("Lighting").ApplyBalancedPreset("GoldenHour"))
+pcall(function()
+    Lighting.ApplyBalancedPreset = ApplyPresetByName
+end)
+
+print("🌆 Balanced Evening Lighting applied — improved shader-like postprocessing running.")
